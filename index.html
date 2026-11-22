@@ -1913,6 +1913,10 @@ function myFixCard(r) {
 // ── MARKETPLACE (consultant + admin + notifications) ───────────
 let consultantProfile = null;
 let notifs = [];
+// Version of the Consultant Agreement published in legal.html. Bump it when the
+// agreement changes: every consultant is asked to accept the new version once.
+const CONSULTANT_AGREEMENT_VERSION = '2026-11-22';
+const CONSULTANT_AGREEMENT_LINK = '<a href="legal.html#consultant-agreement" target="_blank" rel="noopener" style="color:var(--accent)">Consultant Agreement</a>';
 
 async function loadConsultantProfile() {
   if (!authUser) { consultantProfile = null; return; }
@@ -1968,6 +1972,9 @@ async function renderConsultant() {
   const el = document.getElementById('tab-consultant');
   await loadConsultantProfile();
   if (!consultantProfile) return renderConsultantApply(el);
+  if (consultantProfile.status !== 'suspended' && consultantProfile.agreement_version !== CONSULTANT_AGREEMENT_VERSION) {
+    return renderAgreementAccept(el);
+  }
   if (consultantProfile.status === 'pending') {
     el.innerHTML = `<div class="card"><div class="empty"><div class="empty-icon">⏳</div>Your consultant application is pending review — we'll notify you once you're approved.</div></div>`;
     return;
@@ -2006,7 +2013,7 @@ async function renderConsultant() {
     </div>
     <div class="card">
       <div class="card-title" style="margin-bottom:6px">💳 Payout details</div>
-      <div style="font-size:11px;color:var(--text-3);margin-bottom:8px">Where should we send your cash-outs? Enter your PayPal or Interac e-transfer email (or how you'd like to be paid). <b>Required before you can request a cash-out.</b></div>
+      <div style="font-size:11px;color:var(--text-3);margin-bottom:8px">Where should we send your cash-outs? Enter one of: your <b>PayPal</b> email · your <b>bank e-transfer</b> email (e.g. Interac in Canada, Zelle in the USA) · or <b>"Wire transfer"</b> for an international bank transfer, and we'll email you for your bank details. Balances are in USD; any currency conversion and provider fees are paid by you. <b>Required before you can request a cash-out.</b></div>
       <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
         <input id="payoutInput" type="text" placeholder="e.g. PayPal: you@email.com" value="${escHtml(consultantProfile.payout_details || '')}" style="flex:1;min-width:200px;background:var(--surface-2);border:1px solid var(--border-strong);border-radius:8px;padding:8px;font-size:13px;color:var(--text)">
         <button class="btn btn-ghost" id="savePayoutBtn" style="font-size:12px;padding:6px 12px">Save</button>
@@ -2028,6 +2035,30 @@ async function renderConsultant() {
     if (error) { msg.style.color = 'var(--danger)'; msg.textContent = error.message; return; }
     consultantProfile.payout_details = val || null;
     msg.style.color = 'var(--success)'; msg.textContent = 'Saved ✓';
+  });
+}
+
+// One-time prompt: existing consultants (and any applicant whose acceptance
+// wasn't recorded) must accept the current Consultant Agreement to continue.
+function renderAgreementAccept(el) {
+  const isUpdate = !!consultantProfile.agreement_version;
+  el.innerHTML = `
+    <div class="card">
+      <div class="card-title">${isUpdate ? 'The Consultant Agreement has been updated' : 'Please accept the Consultant Agreement'}</div>
+      <div style="font-size:12px;color:var(--text-3);margin-bottom:14px">Before you continue as a consultant, please read the ${CONSULTANT_AGREEMENT_LINK}. It covers how jobs, payments, tiers and payouts work.</div>
+      <label style="display:flex;gap:8px;align-items:flex-start;font-size:13px;cursor:pointer;margin-bottom:14px">
+        <input type="checkbox" id="agreeAccept" style="accent-color:var(--accent);margin-top:3px"> <span>I have read and agree to the ${CONSULTANT_AGREEMENT_LINK}.</span>
+      </label>
+      <button class="btn btn-primary" id="agreeAcceptBtn">Continue</button>
+      <div id="agreeErr" style="font-size:11px;color:var(--danger);margin-top:8px"></div>
+    </div>`;
+  document.getElementById('agreeAcceptBtn').addEventListener('click', async (e) => {
+    const errEl = document.getElementById('agreeErr');
+    if (!document.getElementById('agreeAccept').checked) { errEl.textContent = 'Please tick the box to accept the Consultant Agreement.'; return; }
+    e.currentTarget.disabled = true; e.currentTarget.textContent = 'Saving…';
+    const { error } = await sb.rpc('accept_consultant_agreement', { p_version: CONSULTANT_AGREEMENT_VERSION });
+    if (error) { errEl.textContent = error.message; e.currentTarget.disabled = false; e.currentTarget.textContent = 'Continue'; return; }
+    renderConsultant();
   });
 }
 
@@ -2129,6 +2160,9 @@ function renderConsultantApply(el) {
           </select>
           <div style="font-size:11px;color:var(--text-3);margin-top:4px">Hold Ctrl/Cmd to select multiple if you have more than one.</div></div>
       </div>
+      <label style="display:flex;gap:8px;align-items:flex-start;font-size:13px;cursor:pointer;margin:4px 0 14px">
+        <input type="checkbox" id="applyAgree" style="accent-color:var(--accent);margin-top:3px"> <span>I have read and agree to the ${CONSULTANT_AGREEMENT_LINK}. <span style="color:var(--danger)">*</span></span>
+      </label>
       <button class="btn btn-primary" id="applyConsultantBtn">Submit application</button>
       <div id="applyErr" style="font-size:11px;color:var(--danger);margin-top:8px"></div>
     </div>`;
@@ -2178,6 +2212,7 @@ function renderConsultantApply(el) {
     const hasCert = certRadio.value === 'yes';
     if (hasCert && !certAreas.length) { errEl.textContent = 'Please select at least one certification area.'; return; }
     if (hasCert && !certPlatform) { errEl.textContent = 'Please select the IFS version for your certification.'; return; }
+    if (!document.getElementById('applyAgree').checked) { errEl.textContent = 'Please tick the box to accept the Consultant Agreement.'; return; }
     e.currentTarget.disabled = true; e.currentTarget.textContent = 'Submitting…';
 
     // Upload resume file if provided; otherwise fall back to a pasted link.
@@ -2208,6 +2243,9 @@ function renderConsultantApply(el) {
       p_cert_platform:      hasCert ? certPlatform : null
     });
     if (error) { errEl.textContent = error.message; e.currentTarget.disabled = false; e.currentTarget.textContent = 'Submit application'; return; }
+    // Record the agreement acceptance (timestamp is set by the database). If this
+    // fails, renderConsultant shows the one-time accept prompt instead.
+    await sb.rpc('accept_consultant_agreement', { p_version: CONSULTANT_AGREEMENT_VERSION });
     await loadConsultantProfile(); renderConsultant();
   });
 }
@@ -4044,7 +4082,7 @@ function renderAuthScreen(msg) {
           : `New here? <a id="authSwitch">Create an account</a>`}
       </div>
       <div style="margin-top:14px;font-size:11px;color:var(--text-3);text-align:center">
-        By continuing you agree to our <a href="legal.html" target="_blank" rel="noopener" style="color:var(--accent)">Terms &amp; Privacy Policy</a>.
+        By continuing, you confirm you're 18 or older and agree to our <a href="legal.html#terms" target="_blank" rel="noopener" style="color:var(--accent)">Terms of Use</a> and <a href="legal.html#privacy" target="_blank" rel="noopener" style="color:var(--accent)">Privacy Policy</a>.
       </div>
     </div>`;
   if (msg) showAuthMsg(msg.text, msg.type);
