@@ -4278,10 +4278,13 @@ function renderUserBar() {
     : profile && profile.role === 'company_admin' ? 'Company admin' : 'Member';
   const showBilling = !isPlatformAdmin;
   const hasCustomer = (profile && profile.stripe_customer_id) || (company && company.stripe_customer_id);
+  // No plan → "Upgrade" shows the plans (also for someone who cancelled: Stripe's
+  // billing portal can't start a new subscription). On a plan → "Manage billing".
+  const billingLabel = !canResolve() ? 'Upgrade' : hasCustomer ? 'Manage billing' : '';
   bar.innerHTML = `
     <span>${escHtml(company ? company.name : 'Platform')} · ${escHtml(authUser.email)} · ${roleLabel}</span>
     ${showBilling ? `<span class="plan-badge">${escHtml(planLabel())}</span>
-      <button id="billingBtn">${hasCustomer ? 'Manage billing' : 'Upgrade'}</button>` : ''}
+      ${billingLabel ? `<button id="billingBtn">${billingLabel}</button>` : ''}` : ''}
     <a href="help.html" target="_blank" rel="noopener" title="How to use IFS GURU" style="font-size:12px;color:var(--text-3);text-decoration:none;align-self:center">❓ Help</a>
     <button id="securityBtn" title="Account &amp; security: two-factor authentication, delete account">⚙️ Account</button>
     <button id="authSignout">Sign out</button>`;
@@ -4300,8 +4303,11 @@ function renderUserBar() {
   renderNotifBell();
   const bb = document.getElementById('billingBtn');
   if (bb) bb.onclick = () => {
-    if (hasCustomer) openBillingPortal(bb);
-    else document.querySelector('[data-tab="troubleshoot"]').click();  // troubleshoot shows the plans
+    if (canResolve()) return openBillingPortal(bb);
+    // Troubleshoot shows the plans when there's no plan; re-render it so the plans
+    // appear even if that tab was drawn earlier with something else.
+    document.querySelector('[data-tab="troubleshoot"]').click();
+    renderTroubleshoot();
   };
 }
 
